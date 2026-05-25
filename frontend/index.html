@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Backtesting Engine</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg:      #0f1117;
+      --surface: #1a1d27;
+      --surface2:#22263a;
+      --border:  #2a2d3a;
+      --text:    #e0e2ec;
+      --muted:   #6c7086;
+      --accent:  #7c9cff;
+      --green:   #4caf50;
+      --red:     #ef5350;
+      --amber:   #ffb74d;
+      --radius:  8px;
+    }
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      padding: 1.1rem 2rem;
+      border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: 1rem;
+    }
+    header h1 { font-size: 1.2rem; font-weight: 600; }
+    header span { font-size: 0.8rem; color: var(--muted); }
+
+    .layout { display: grid; grid-template-columns: 280px 1fr; min-height: calc(100vh - 58px); }
+
+    /* ── Sidebar ──────────────────────────────────────────────────────── */
+    .sidebar {
+      padding: 1.25rem 1rem;
+      border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 1rem;
+      overflow-y: auto;
+    }
+    .sidebar h2 { font-size: 0.72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+    label { font-size: 0.82rem; color: var(--muted); display: block; margin-bottom: .3rem; }
+    input[type=text], select {
+      width: 100%; padding: .5rem .7rem;
+      background: var(--surface2); border: 1px solid var(--border);
+      border-radius: 6px; color: var(--text); font-size: .85rem;
+    }
+    input[type=text]:focus, select:focus { outline: none; border-color: var(--accent); }
+
+    .range-row { display: flex; gap: .4rem; flex-wrap: wrap; }
+    .range-btn {
+      background: var(--surface2); border: 1px solid var(--border);
+      border-radius: 5px; color: var(--muted); cursor: pointer;
+      font-size: .78rem; padding: .3rem .65rem; transition: all .15s;
+    }
+    .range-btn:hover, .range-btn.active { border-color: var(--accent); color: var(--accent); }
+
+    .date-row { display: flex; gap: .5rem; }
+    .date-row input { flex: 1; }
+
+    .param-group { display: flex; flex-direction: column; gap: .6rem; }
+    .param-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+    .param-row label { margin: 0; flex: 1; }
+    .param-row input[type=range] { flex: 1.5; accent-color: var(--accent); }
+    .param-val { font-size: .82rem; font-weight: 600; min-width: 2.5rem; text-align: right; }
+
+    .run-btn {
+      background: var(--accent); border: none; border-radius: var(--radius);
+      color: #fff; cursor: pointer; font-size: .95rem; font-weight: 600;
+      padding: .7rem; width: 100%; transition: opacity .2s;
+    }
+    .run-btn:hover { opacity: .85; }
+    .run-btn:disabled { opacity: .4; cursor: not-allowed; }
+
+    /* ── Main ─────────────────────────────────────────────────────────── */
+    .main { padding: 1.5rem 2rem; display: flex; flex-direction: column; gap: 1.5rem; overflow-y: auto; }
+
+    #empty-state { color: var(--muted); font-size: .9rem; padding: 3rem 0; }
+    #status-bar {
+      display: none; align-items: center; gap: .6rem;
+      font-size: .85rem; color: var(--accent);
+      padding: .65rem .9rem; background: var(--surface);
+      border: 1px solid var(--border); border-radius: var(--radius);
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .spinner {
+      width: 14px; height: 14px; flex-shrink: 0;
+      border: 2px solid var(--accent); border-top-color: transparent;
+      border-radius: 50%; animation: spin .7s linear infinite;
+    }
+    .error-bar {
+      padding: .65rem .9rem; background: rgba(239,83,80,.1);
+      border: 1px solid var(--red); border-radius: var(--radius);
+      font-size: .85rem; color: var(--red); display: none;
+    }
+
+    /* ── Stats grid ───────────────────────────────────────────────────── */
+    #stats-wrap { display: none; }
+    .stats-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: .75rem; }
+    .stat-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: .75rem;
+    }
+    .stat-card .s-label { font-size: .68rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: .3rem; }
+    .stat-card .s-value { font-size: 1.25rem; font-weight: 700; }
+    .stat-card .s-sub   { font-size: .72rem; color: var(--muted); margin-top: .15rem; }
+    .pos { color: var(--green); }
+    .neg { color: var(--red); }
+
+    /* ── Charts ───────────────────────────────────────────────────────── */
+    #charts-wrap { display: none; }
+    .chart-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 1rem 1.25rem;
+    }
+    .chart-card h3 { font-size: .82rem; font-weight: 600; margin-bottom: .75rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+    canvas { width: 100% !important; }
+
+    /* ── Trade ledger ─────────────────────────────────────────────────── */
+    #trades-wrap { display: none; }
+    .section-hdr {
+      font-size: .72rem; text-transform: uppercase; letter-spacing: .06em;
+      color: var(--muted); margin-bottom: .5rem;
+    }
+    .trades-table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+    .trades-table th {
+      text-align: left; padding: .4rem .6rem;
+      border-bottom: 1px solid var(--border); color: var(--muted);
+      font-weight: 500; font-size: .75rem; text-transform: uppercase;
+    }
+    .trades-table td { padding: .4rem .6rem; border-bottom: 1px solid var(--border); }
+    .trades-table tr:last-child td { border-bottom: none; }
+    .badge { display: inline-block; padding: .1rem .4rem; border-radius: 3px; font-size: .7rem; font-weight: 700; }
+    .badge.win  { background: rgba(76,175,80,.15); color: var(--green); }
+    .badge.loss { background: rgba(239,83,80,.15);  color: var(--red); }
+
+    /* ── Claude interpretation ────────────────────────────────────────── */
+    #interp-wrap { display: none; }
+    .interp-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); overflow: hidden;
+    }
+    .interp-header {
+      padding: .85rem 1.25rem; border-bottom: 1px solid var(--border);
+      font-size: .82rem; font-weight: 600;
+    }
+    .interp-body { padding: 1.25rem; display: flex; flex-direction: column; gap: 1rem; }
+    .interp-section h4 { font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; color: var(--accent); margin-bottom: .4rem; }
+    .interp-section p  { font-size: .85rem; line-height: 1.65; color: var(--text); }
+    .takeaway-box {
+      background: var(--surface2); border-left: 3px solid var(--accent);
+      padding: .75rem 1rem; border-radius: 0 6px 6px 0;
+      font-size: .88rem; font-style: italic;
+    }
+
+    @media (max-width: 750px) {
+      .layout { grid-template-columns: 1fr; }
+      .sidebar { border-right: none; border-bottom: 1px solid var(--border); }
+    }
+  </style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Backtesting Engine</h1>
+    <span>portfolio #10 · vectorized strategies · Claude interpretation</span>
+  </div>
+</header>
+
+<div class="layout">
+  <!-- ── Sidebar ──────────────────────────────────────────────────────── -->
+  <div class="sidebar">
+    <h2>Configuration</h2>
+
+    <div>
+      <label for="ticker-input">Ticker Symbol</label>
+      <input type="text" id="ticker-input" placeholder="e.g. SPY, AAPL, BTC-USD" value="SPY" />
+    </div>
+
+    <div>
+      <label>Date Range</label>
+      <div class="range-row" id="range-presets">
+        <button class="range-btn" data-years="1">1Y</button>
+        <button class="range-btn" data-years="2">2Y</button>
+        <button class="range-btn active" data-years="5">5Y</button>
+        <button class="range-btn" data-years="10">10Y</button>
+      </div>
+      <div class="date-row" style="margin-top:.5rem">
+        <input type="text" id="start-date" placeholder="YYYY-MM-DD" />
+        <input type="text" id="end-date"   placeholder="YYYY-MM-DD" />
+      </div>
+    </div>
+
+    <div>
+      <label for="strategy-select">Strategy</label>
+      <select id="strategy-select">
+        <option value="sma_crossover">SMA Crossover</option>
+        <option value="rsi_mean_reversion">RSI Mean-Reversion</option>
+      </select>
+    </div>
+
+    <div id="sma-params" class="param-group">
+      <div class="param-row">
+        <label>Short window</label>
+        <input type="range" id="short-window" min="5" max="100" value="50" />
+        <span class="param-val" id="short-val">50</span>
+      </div>
+      <div class="param-row">
+        <label>Long window</label>
+        <input type="range" id="long-window" min="50" max="400" value="200" />
+        <span class="param-val" id="long-val">200</span>
+      </div>
+    </div>
+
+    <div id="rsi-params" class="param-group" style="display:none">
+      <div class="param-row">
+        <label>RSI period</label>
+        <input type="range" id="rsi-period" min="5" max="30" value="14" />
+        <span class="param-val" id="rsi-period-val">14</span>
+      </div>
+      <div class="param-row">
+        <label>Oversold</label>
+        <input type="range" id="oversold" min="10" max="45" value="30" />
+        <span class="param-val" id="oversold-val">30</span>
+      </div>
+      <div class="param-row">
+        <label>Overbought</label>
+        <input type="range" id="overbought" min="55" max="90" value="70" />
+        <span class="param-val" id="overbought-val">70</span>
+      </div>
+    </div>
+
+    <button class="run-btn" id="run-btn">Run Backtest</button>
+  </div>
+
+  <!-- ── Main ─────────────────────────────────────────────────────────── -->
+  <div class="main">
+    <div id="status-bar"></div>
+    <div class="error-bar" id="error-bar"></div>
+
+    <div id="empty-state">
+      Configure a ticker, date range, and strategy — then press
+      <strong style="color:var(--text)">Run Backtest</strong>.
+    </div>
+
+    <!-- Stats -->
+    <div id="stats-wrap">
+      <div class="section-hdr" id="stats-title">Results</div>
+      <div class="stats-grid" id="stats-grid"></div>
+    </div>
+
+    <!-- Charts -->
+    <div id="charts-wrap">
+      <div class="chart-card">
+        <h3>Price &amp; Trade Signals</h3>
+        <canvas id="price-chart" height="160"></canvas>
+      </div>
+      <div class="chart-card" style="margin-top:.75rem">
+        <h3>Equity Curve vs Buy-and-Hold</h3>
+        <canvas id="equity-chart" height="160"></canvas>
+      </div>
+    </div>
+
+    <!-- Trade ledger -->
+    <div id="trades-wrap">
+      <div class="section-hdr" id="trades-title">Trade Ledger</div>
+      <div style="overflow-x:auto">
+        <table class="trades-table">
+          <thead>
+            <tr>
+              <th>Entry</th><th>Exit</th>
+              <th>Entry $</th><th>Exit $</th>
+              <th>P&amp;L %</th><th></th>
+            </tr>
+          </thead>
+          <tbody id="trades-body"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Claude interpretation -->
+    <div id="interp-wrap">
+      <div class="interp-card">
+        <div class="interp-header">Claude Interpretation</div>
+        <div class="interp-body" id="interp-body">
+          <div style="color:var(--muted);font-size:.85rem">Fetching analysis…</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ── Date helpers ──────────────────────────────────────────────────────────────
+function isoToday() {
+  return new Date().toISOString().slice(0, 10);
+}
+function isoYearsAgo(n) {
+  const d = new Date();
+  d.setFullYear(d.getFullYear() - n);
+  return d.toISOString().slice(0, 10);
+}
+
+// ── Initialise date inputs to 5Y preset ──────────────────────────────────────
+const startInput = document.getElementById("start-date");
+const endInput   = document.getElementById("end-date");
+startInput.value = isoYearsAgo(5);
+endInput.value   = isoToday();
+
+document.querySelectorAll(".range-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".range-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    const y = parseInt(btn.dataset.years);
+    startInput.value = isoYearsAgo(y);
+    endInput.value   = isoToday();
+  });
+});
+
+// ── Strategy param visibility ─────────────────────────────────────────────────
+const stratSelect = document.getElementById("strategy-select");
+const smaParams   = document.getElementById("sma-params");
+const rsiParams   = document.getElementById("rsi-params");
+stratSelect.addEventListener("change", () => {
+  const isSMA = stratSelect.value === "sma_crossover";
+  smaParams.style.display = isSMA ? "" : "none";
+  rsiParams.style.display = isSMA ? "none" : "";
+});
+
+// ── Slider live values ────────────────────────────────────────────────────────
+function wire(sliderId, valId) {
+  const slider = document.getElementById(sliderId);
+  const label  = document.getElementById(valId);
+  slider.addEventListener("input", () => { label.textContent = slider.value; });
+}
+wire("short-window", "short-val");
+wire("long-window",  "long-val");
+wire("rsi-period",   "rsi-period-val");
+wire("oversold",     "oversold-val");
+wire("overbought",   "overbought-val");
+
+// ── UI helpers ────────────────────────────────────────────────────────────────
+const statusBar = document.getElementById("status-bar");
+const errorBar  = document.getElementById("error-bar");
+const runBtn    = document.getElementById("run-btn");
+
+function setStatus(msg) {
+  statusBar.style.display = "flex";
+  statusBar.innerHTML = `<span class="spinner"></span><span>${msg}</span>`;
+  errorBar.style.display = "none";
+}
+function clearStatus() { statusBar.style.display = "none"; }
+function showError(msg) {
+  clearStatus();
+  errorBar.textContent = "⚠ " + msg;
+  errorBar.style.display = "block";
+}
+function esc(s) {
+  const d = document.createElement("div"); d.textContent = String(s ?? ""); return d.innerHTML;
+}
+function fmtPct(n, decimals=2) {
+  const s = n >= 0 ? "+" : "";
+  return s + Number(n).toFixed(decimals) + "%";
+}
+function fmtDollar(n) {
+  return "$" + Number(n).toLocaleString("en-US", {minimumFractionDigits:2, maximumFractionDigits:2});
+}
+function colorClass(n) { return n >= 0 ? "pos" : "neg"; }
+
+// ── Chart instances ───────────────────────────────────────────────────────────
+let priceChart  = null;
+let equityChart = null;
+
+function destroyCharts() {
+  if (priceChart)  { priceChart.destroy();  priceChart  = null; }
+  if (equityChart) { equityChart.destroy(); equityChart = null; }
+}
+
+// ── Render stats ──────────────────────────────────────────────────────────────
+function renderStats(m, label) {
+  document.getElementById("stats-title").textContent = label;
+  const grid = document.getElementById("stats-grid");
+  const entries = [
+    { label:"Total Return",      value: fmtPct(m.total_return),     sub:`vs ${fmtPct(m.bm_total_return)} B&H`, cls: colorClass(m.total_return) },
+    { label:"CAGR",              value: fmtPct(m.cagr),             sub:`vs ${fmtPct(m.bm_cagr)} B&H`,         cls: colorClass(m.cagr) },
+    { label:"Final Value",       value: fmtDollar(m.final_value),   sub:"from $10,000",                         cls: colorClass(m.final_value - 10000) },
+    { label:"Sharpe Ratio",      value: m.sharpe.toFixed(2),        sub:"risk-adj return",                      cls: m.sharpe >= 0 ? "pos" : "neg" },
+    { label:"Max Drawdown",      value: fmtPct(-m.max_drawdown),    sub:"worst peak→trough",                    cls: "neg" },
+    { label:"Win Rate",          value: fmtPct(m.win_rate, 1),      sub:`${m.n_trades} trades`,                 cls: colorClass(m.win_rate - 50) },
+  ];
+  grid.innerHTML = entries.map(e => `
+    <div class="stat-card">
+      <div class="s-label">${esc(e.label)}</div>
+      <div class="s-value ${e.cls}">${esc(e.value)}</div>
+      <div class="s-sub">${esc(e.sub)}</div>
+    </div>
+  `).join("");
+  document.getElementById("stats-wrap").style.display = "block";
+}
+
+// ── Render charts ─────────────────────────────────────────────────────────────
+function renderCharts(data) {
+  destroyCharts();
+  document.getElementById("charts-wrap").style.display = "flex";
+  document.getElementById("charts-wrap").style.flexDirection = "column";
+
+  const priceData = data.price_series.map(p => ({ x: p.date, y: p.close }));
+
+  // Buy markers: entry dates from trades
+  const buyPoints  = data.trades.map(t => ({ x: t.entry_date, y: data.price_series.find(p => p.date === t.entry_date)?.close ?? null })).filter(p => p.y !== null);
+  const sellPoints = data.trades.map(t => ({ x: t.exit_date,  y: data.price_series.find(p => p.date === t.exit_date)?.close  ?? null })).filter(p => p.y !== null);
+
+  const timeUnit = data.price_series.length > 500 ? "year" : data.price_series.length > 100 ? "month" : "week";
+
+  priceChart = new Chart(document.getElementById("price-chart"), {
+    type: "line",
+    data: {
+      datasets: [
+        {
+          label: data.ticker + " Close",
+          data: priceData,
+          borderColor: "rgba(124,156,255,0.8)",
+          borderWidth: 1.5,
+          pointRadius: 0,
+          tension: 0,
+        },
+        {
+          label: "Buy",
+          data: buyPoints,
+          borderColor: "transparent",
+          backgroundColor: "rgba(76,175,80,0.9)",
+          pointRadius: 5,
+          pointStyle: "triangle",
+          showLine: false,
+        },
+        {
+          label: "Sell",
+          data: sellPoints,
+          borderColor: "transparent",
+          backgroundColor: "rgba(239,83,80,0.9)",
+          pointRadius: 5,
+          pointStyle: "rectRot",
+          showLine: false,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      animation: false,
+      plugins: { legend: { labels: { color: "#6c7086", boxWidth: 12, font: { size: 11 } } } },
+      scales: {
+        x: { type: "time", time: { unit: timeUnit }, ticks: { color: "#6c7086", maxTicksLimit: 8 }, grid: { color: "#2a2d3a" } },
+        y: { ticks: { color: "#6c7086" }, grid: { color: "#2a2d3a" } },
+      },
+    },
+  });
+
+  const equityData = data.equity_curve.map(p    => ({ x: p.date, y: p.value }));
+  const bmData     = data.benchmark_curve.map(p => ({ x: p.date, y: p.value }));
+
+  equityChart = new Chart(document.getElementById("equity-chart"), {
+    type: "line",
+    data: {
+      datasets: [
+        {
+          label: "Strategy",
+          data: equityData,
+          borderColor: "rgba(124,156,255,0.9)",
+          borderWidth: 2,
+          pointRadius: 0,
+          fill: false,
+          tension: 0,
+        },
+        {
+          label: "Buy & Hold",
+          data: bmData,
+          borderColor: "rgba(108,112,134,0.6)",
+          borderWidth: 1.5,
+          borderDash: [4, 3],
+          pointRadius: 0,
+          fill: false,
+          tension: 0,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      animation: false,
+      plugins: { legend: { labels: { color: "#6c7086", boxWidth: 12, font: { size: 11 } } } },
+      scales: {
+        x: { type: "time", time: { unit: timeUnit }, ticks: { color: "#6c7086", maxTicksLimit: 8 }, grid: { color: "#2a2d3a" } },
+        y: { ticks: { color: "#6c7086", callback: v => "$" + v.toLocaleString() }, grid: { color: "#2a2d3a" } },
+      },
+    },
+  });
+}
+
+// ── Render trade ledger ───────────────────────────────────────────────────────
+function renderTrades(trades) {
+  if (trades.length === 0) {
+    document.getElementById("trades-wrap").style.display = "none";
+    return;
+  }
+  document.getElementById("trades-title").textContent = `Trade Ledger (${trades.length} trades)`;
+  document.getElementById("trades-body").innerHTML = trades.map(t => `
+    <tr>
+      <td>${esc(t.entry_date)}</td>
+      <td>${esc(t.exit_date)}</td>
+      <td>${fmtDollar(t.entry_price)}</td>
+      <td>${fmtDollar(t.exit_price)}</td>
+      <td class="${t.profitable ? 'pos' : 'neg'}">${fmtPct(t.pnl_pct)}</td>
+      <td><span class="badge ${t.profitable ? 'win' : 'loss'}">${t.profitable ? 'WIN' : 'LOSS'}</span></td>
+    </tr>
+  `).join("");
+  document.getElementById("trades-wrap").style.display = "block";
+}
+
+// ── Render Claude interpretation ──────────────────────────────────────────────
+function renderInterpretation(interp) {
+  const body = document.getElementById("interp-body");
+  body.innerHTML = `
+    <div class="interp-section">
+      <h4>Summary</h4>
+      <p>${esc(interp.summary)}</p>
+    </div>
+    <div class="interp-section">
+      <h4>Edge Assessment</h4>
+      <p>${esc(interp.edge_assessment)}</p>
+    </div>
+    <div class="interp-section">
+      <h4>Risk Assessment</h4>
+      <p>${esc(interp.risk_assessment)}</p>
+    </div>
+    <div class="takeaway-box">${esc(interp.takeaway)}</div>
+  `;
+}
+
+// ── Main run flow ─────────────────────────────────────────────────────────────
+runBtn.addEventListener("click", runBacktest);
+
+async function runBacktest() {
+  const ticker   = document.getElementById("ticker-input").value.trim();
+  const start    = startInput.value.trim();
+  const end      = endInput.value.trim();
+  const strategy = stratSelect.value;
+
+  if (!ticker || !start || !end) { showError("Ticker and date range are required."); return; }
+
+  let params = {};
+  if (strategy === "sma_crossover") {
+    params = {
+      short_window: parseInt(document.getElementById("short-window").value),
+      long_window:  parseInt(document.getElementById("long-window").value),
+    };
+  } else {
+    params = {
+      period:     parseInt(document.getElementById("rsi-period").value),
+      oversold:   parseInt(document.getElementById("oversold").value),
+      overbought: parseInt(document.getElementById("overbought").value),
+    };
+  }
+
+  // Hide previous results
+  document.getElementById("empty-state").style.display = "none";
+  document.getElementById("stats-wrap").style.display = "none";
+  document.getElementById("charts-wrap").style.display = "none";
+  document.getElementById("trades-wrap").style.display = "none";
+  document.getElementById("interp-wrap").style.display = "none";
+  errorBar.style.display = "none";
+  destroyCharts();
+
+  runBtn.disabled = true;
+  setStatus("Fetching price data…");
+
+  let data;
+  try {
+    const resp = await fetch("/api/backtest", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ticker, start, end, strategy, params }),
+    });
+    const json = await resp.json();
+    if (!resp.ok) { showError(json.detail || "Backtest failed."); runBtn.disabled = false; return; }
+    data = json;
+  } catch (e) {
+    showError("Network error — is the server running?");
+    runBtn.disabled = false;
+    return;
+  }
+
+  setStatus("Rendering results…");
+  renderStats(data.metrics, `${data.ticker} · ${data.strategy_label}`);
+  renderCharts(data);
+  renderTrades(data.trades);
+  clearStatus();
+
+  // Fetch Claude interpretation asynchronously
+  document.getElementById("interp-wrap").style.display = "block";
+  document.getElementById("interp-body").innerHTML =
+    '<div style="color:var(--muted);font-size:.85rem">Claude is reading the results…</div>';
+
+  try {
+    const iresp = await fetch("/api/interpret", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ticker,
+        strategy_name: data.strategy_label,
+        params,
+        metrics: data.metrics,
+        trades: data.trades,
+      }),
+    });
+    if (iresp.ok) {
+      const interp = await iresp.json();
+      renderInterpretation(interp);
+    } else {
+      document.getElementById("interp-body").innerHTML =
+        '<div style="color:var(--muted);font-size:.85rem">Interpretation unavailable.</div>';
+    }
+  } catch { /* silent — interpretation is non-critical */ }
+
+  runBtn.disabled = false;
+}
+</script>
+</body>
+</html>
